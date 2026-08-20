@@ -7,7 +7,7 @@ async def main():
     tools = await g.mcp.list_tools()
     for t in tools:
         print(f"  - {t.name}: {t.description[:80]}...")
-    assert len(tools) == 4, f"expected 4 tools, got {len(tools)}"
+    assert len(tools) == 5, f"expected 5 tools, got {len(tools)}"
 
     print("\n" + "="*60, "\n1) list_sections")
     r = await g.gold402_list_sections(g.SectionsInput())
@@ -50,3 +50,30 @@ async def main():
             print(f"  {bad}: {type(e).__name__}: {str(e)[:150]}")
 
 asyncio.run(main())
+
+# --- paid tool (added with gold402_verdict) ---
+async def _verdict_checks():
+    import json as _j
+    print("\n" + "=" * 60, "\n9) gold402_verdict — unpaid call returns real terms")
+    d = _j.loads(await g.gold402_verdict(g.VerdictInput(
+        resource="https://api402x.com", response_format="json")))
+    assert d["paid"] is False, "unpaid call must not report paid"
+    assert d["price"] == "$0.001", f"price drifted: {d['price']}"
+    assert d["payTo"] == "0xe73D86f185bE79a33b0318d881B71f2a24371114", "payTo is not ours"
+    assert d["network"] == "eip155:8453", f"network drifted: {d['network']}"
+    print("  terms OK:", d["price"], d["network"], "->", d["payTo"])
+    print("10) bogus signature must NOT settle")
+    d = _j.loads(await g.gold402_verdict(g.VerdictInput(
+        resource="https://api402x.com", payment_signature="deadbeef",
+        response_format="json")))
+    assert d["paid"] is False, "a bogus signature was treated as paid"
+    print("  rejected correctly")
+    print("11) bare host rejected")
+    try:
+        await g.gold402_verdict(g.VerdictInput(resource="api402x.com"))
+        raise AssertionError("bare host should have raised")
+    except ValueError as e:
+        print("  ValueError:", str(e)[:60])
+
+asyncio.run(_verdict_checks())
+print("\n*** PAID-TOOL CHECKS: PASS ***")

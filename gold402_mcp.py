@@ -671,3 +671,161 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
+
+# ---------------------------------------------------------------------------
+# The paid tool. Everything above this line is free and stays free.
+#
+# Design note, deliberately in the source so nobody has to guess later:
+# this server NEVER holds a wallet and NEVER pays on anyone's behalf. It
+# routes. An agent calls gold402_verdict; if it has no payment header we hand
+# back the decoded x402 challenge so it knows exactly what to sign. If it does,
+# we pass it straight through and return what 24K Labs answered. The money goes
+# from the agent's wallet to 24K Labs' payTo -- this process is not in the path.
+# ---------------------------------------------------------------------------
+
+VERIFY_URL = f"{SITE}/api/v1/verify"
+
+
+class VerdictInput(BaseModel):
+    """Input for the paid 24K Labs verdict."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    resource: str = Field(
+        description=(
+            "Full URL of the x402 resource to get the 24K Labs verdict for, "
+            "e.g. https://api402x.com. Must include the scheme."
+        )
+    )
+    payment_signature: str | None = Field(
+        default=None,
+        description=(
+            "An x402 PAYMENT-SIGNATURE header value. Omit on the first call: you "
+            "will get the payment terms back. Supply it on the second call to "
+            "settle and receive the verdict."
+        ),
+    )
+    response_format: Literal["markdown", "json"] = Field(default="markdown")
+
+
+@mcp.tool(
+    name="gold402_verdict",
+    description=(
+        "PAID ($0.001 USDC on Base) — the 24K Labs editorial verdict for one x402 "
+        "resource, plus aggregated independent rater grades, as JSON. This is the "
+        "human judgement layer: a maintainer looked at this service and put a name "
+        "behind it. Distinct from gold402_check_endpoint, which is FREE and only "
+        "reports whether the door answered. Call once with no payment_signature to "
+        "receive the exact payment terms; call again with the signature to settle. "
+        "This server never holds a wallet — you pay 24K Labs directly from yours."
+    ),
+    annotations=ToolAnnotations(
+        readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True
+    ),
+)
+async def gold402_verdict(params: VerdictInput) -> str:
+    resource = params.resource.strip()
+    if not resource.lower().startswith(("http://", "https://")):
+        raise ValueError(
+            f"'{resource}' is not a full URL. Include the scheme, "
+            "e.g. https://example.com"
+        )
+
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    if params.payment_signature:
+        headers["PAYMENT-SIGNATURE"] = params.payment_signature
+
+    try:
+        async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
+            resp = await client.get(VERIFY_URL, params={"resource": resource}, headers=headers)
+    except httpx.HTTPError as exc:
+        raise ValueError(f"Could not reach the 24K Labs verdict endpoint: {exc}") from None
+
+    checked = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+    # Paid and settled.
+    if resp.status_code == 200:
+        try:
+            verdict = resp.json()
+        except Exception:
+            verdict = {"raw": resp.text[:4000]}
+        if params.response_format == "json":
+            return json.dumps(
+                {"paid": True, "checked_at": checked, "resource": resource, "verdict": verdict},
+                indent=2,
+            )
+        return (
+            f"# 24K Labs verdict — {resource}\n"
+            f"_settled · {checked}_\n\n"
+            f"```json\n{json.dumps(verdict, indent=2)[:3500]}\n```"
+        )
+
+    # Payment required: hand back the terms, decoded.
+    if resp.status_code == 402:
+        terms: dict[str, Any] = {}
+        try:
+            terms = resp.json()
+        except Exception:
+            pass
+        if not terms:
+            hdr = resp.headers.get("payment-required")
+            if hdr:
+                try:
+                    terms = json.loads(base64.b64decode(hdr + "===").decode("utf-8", "replace"))
+                except Exception:
+                    terms = {}
+        accepts = (terms.get("accepts") or [{}])[0]
+        amount_raw = accepts.get("amount")
+        price = None
+        if amount_raw is not None:
+            try:
+                price = f"${int(amount_raw) / 1_000_000:.6f}".rstrip("0").rstrip(".")
+            except Exception:
+                price = str(amount_raw)
+        summary = {
+            "paid": False,
+            "checked_at": checked,
+            "resource": resource,
+            "endpoint": VERIFY_URL,
+            "price": price,
+            "scheme": accepts.get("scheme"),
+            "network": accepts.get("network"),
+            "asset": accepts.get("asset"),
+            "payTo": accepts.get("payTo"),
+            "maxTimeoutSeconds": accepts.get("maxTimeoutSeconds"),
+            "how_to_pay": (
+                "Sign an x402 payment for these terms with your own wallet, then call "
+                "gold402_verdict again with payment_signature set. This server holds no "
+                "wallet and cannot pay for you."
+            ),
+            "free_alternative": (
+                "gold402_check_endpoint gives you liveness and payment terms for any "
+                "endpoint at no cost. It does not include the editorial verdict."
+            ),
+            "raw_challenge": terms or None,
+        }
+        if params.response_format == "json":
+            return json.dumps(summary, indent=2)
+        lines = [
+            f"# 24K Labs verdict — {resource}",
+            f"_payment required · {checked}_",
+            "",
+            f"**{price} USDC** on `{accepts.get('network')}` "
+            f"(scheme `{accepts.get('scheme')}`) to `{accepts.get('payTo')}`",
+            "",
+            "- asset: " + str(accepts.get("asset")),
+            "- timeout: " + str(accepts.get("maxTimeoutSeconds")) + "s",
+            "",
+            "Sign these terms with your own wallet and call `gold402_verdict` again with "
+            "`payment_signature`. This server holds no wallet and cannot pay for you.",
+            "",
+            "_Free alternative: `gold402_check_endpoint` reports liveness and payment "
+            "terms for any endpoint at no cost — without the editorial verdict._",
+        ]
+        return "\n".join(lines)
+
+    raise ValueError(
+        f"24K Labs verdict endpoint returned HTTP {resp.status_code} for {resource}. "
+        f"Body: {resp.text[:300]}"
+    )
