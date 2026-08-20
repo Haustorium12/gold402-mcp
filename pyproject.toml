@@ -1,0 +1,34 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "gold402-mcp"
+version = "0.1.0"
+description = "MCP server over gold-402 — the curated x402 directory by 24K Labs. Search hand-checked services and live-probe any x402 endpoint before an agent pays it."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+authors = [{ name = "24K Labs", email = "hello@24klabs.ai" }]
+keywords = ["mcp", "x402", "agents", "payments", "usdc", "base", "directory"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Topic :: Software Development :: Libraries",
+]
+dependencies = [
+  "mcp>=2.0.0",
+  "httpx>=0.28.0",
+  "pydantic>=2.0.0",
+]
+
+[project.urls]
+Homepage = "https://24klabs.ai"
+Directory = "https://github.com/Haustorium12/gold-402"
+
+[project.scripts]
+gold402-mcp = "gold402_mcp:main"
+
+[tool.hatch.build.targets.wheel]
+include = ["gold402_mcp.py"]
