@@ -52,9 +52,17 @@ list, not a census.
 
 ## Install
 
+Works today, nothing to sign up for:
+
 ```bash
-uvx gold402-mcp            # no install step
-pip install gold402-mcp    # then run: gold402-mcp
+pip install git+https://github.com/Haustorium12/gold402-mcp.git
+gold402-mcp
+```
+
+Or with no install step at all:
+
+```bash
+uvx --from git+https://github.com/Haustorium12/gold402-mcp.git gold402-mcp
 ```
 
 From a clone:
@@ -63,6 +71,9 @@ From a clone:
 python3 -m venv .venv && ./.venv/bin/pip install -e .
 ./.venv/bin/gold402-mcp
 ```
+
+> Not on PyPI yet, so plain `pip install gold402-mcp` will not resolve. The git
+> form above is the real install and is verified working.
 
 ## Client config
 
@@ -73,13 +84,13 @@ Claude Desktop / Claude Code (`claude_desktop_config.json` or `.mcp.json`):
   "mcpServers": {
     "gold402": {
       "command": "uvx",
-      "args": ["gold402-mcp"]
+      "args": ["--from", "git+https://github.com/Haustorium12/gold402-mcp.git", "gold402-mcp"]
     }
   }
 }
 ```
 
-Prefer pip? Install it, then use `"command": "gold402-mcp"` with no args.
+Installed with pip? Use `"command": "gold402-mcp"` with no args.
 
 ## Data source
 
