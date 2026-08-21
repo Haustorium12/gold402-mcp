@@ -712,7 +712,9 @@ class VerdictInput(BaseModel):
 @mcp.tool(
     name="gold402_verdict",
     description=(
-        "PAID ($0.001 USDC on Base) — the 24K Labs editorial verdict for one x402 "
+        "PAID ($2.00 USDC on Base at time of writing — the exact, current price is "
+        "always quoted live in the payment terms on the first call; trust those, not "
+        "this line) — the 24K Labs editorial verdict for one x402 "
         "resource, plus aggregated independent rater grades, as JSON. This is the "
         "human judgement layer: a maintainer looked at this service and put a name "
         "behind it. Distinct from gold402_check_endpoint, which is FREE and only "
