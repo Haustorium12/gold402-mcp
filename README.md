@@ -17,14 +17,14 @@ Status: **v0.1 — tested, packaged, not yet published.** Runs over stdio.
 | `gold402_list_sections` | All 13 shelves with their true curated counts, and how many of each are searchable here. |
 | `gold402_get_entry` | One entry by name — URL, description, shelf, date first listed, permanent listing page. |
 | `gold402_check_endpoint` | **Live-probe any x402 endpoint, listed or not.** One unpaid request: does it answer, is it a real 402, what are the payment terms, does the origin publish a manifest — plus whether it's on our shelf. |
-| `gold402_verdict` | **Paid, $0.001 USDC on Base.** The 24K Labs editorial verdict for one resource plus aggregated independent rater grades. The judgement layer — a maintainer looked at it and put a name behind it. |
+| `gold402_verdict` | **Paid, $2.00 USDC on Base.** The 24K Labs editorial verdict for one resource plus aggregated independent rater grades. The judgement layer — a maintainer looked at it and put a name behind it. |
 
 ### Free vs paid
 
 **Four of the five tools are free and stay free** — search, shelves, entry lookup,
 and the live probe. No key, no wallet, no account.
 
-**`gold402_verdict` is paid: $0.001 USDC on Base.** It is the only one, and it buys
+**`gold402_verdict` is paid: $2.00 USDC on Base** (the live endpoint states the exact price in its 402; the number here is as of 2026-09-02). It is the only one, and it buys
 the thing the free probe explicitly does not give you — a human judgement. A valid
 402 proves the door works; the verdict is a maintainer saying it was worth a
 stranger's money.
