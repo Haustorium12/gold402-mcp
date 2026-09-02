@@ -94,23 +94,26 @@ Installed with pip? Use `"command": "gold402-mcp"` with no args.
 
 ## Data source
 
-`https://24klabs.ai/directory.json` — public, published, cached 15 minutes.
-No key, no auth, no scraping. If the fetch fails and a cached copy exists, the
-cached copy is served and its age is disclosed rather than hidden.
+Two upstreams, both public, no key, no auth, no scraping:
 
-**Coverage, stated plainly.** That endpoint is a deliberate *preview*: it carries
-the full shelf structure and true per-shelf counts, but only the most recently
-listed entries as records. 24K Labs does not serve the full set in bulk to
-anonymous callers ([why](https://24klabs.ai/llms.txt)). So this server does not
-imply reach it does not have:
+- `https://24klabs.ai/api/directory/search?q=<text>&section=<id>` — **full-shelf
+  search, free and ungated.** `gold402_search` and `gold402_get_entry` query this
+  directly, so a search runs over every curated entry, and each result carries the
+  date it was last knocked.
+- `https://24klabs.ai/directory.json` — a **summary view**: shelf structure, true
+  per-shelf counts, and the 25 most recently listed entries. Used for
+  `gold402_list_sections` and as the fallback if search is unreachable. Cached 15
+  minutes; a stale cached copy is served with its age disclosed rather than hidden.
 
-- every response reports **both** the curated total and how many entries were
-  actually searched;
-- a shelf with no preview records is reported as a **coverage limit**, never as
-  an empty or nonexistent shelf;
-- for anything outside the preview: browse <https://24klabs.ai/directory>, look up
-  one resource at `/api/v1/verify?resource=<url>`, or use `gold402_check_endpoint`,
-  which works on **any** endpoint whether or not it is listed.
+**Coverage, stated plainly.** Every response reports the curated total and how
+many entries the query actually ran over. If the search endpoint is down and this
+server falls back to the summary, the answer says so in its `coverage` line and a
+miss is reported as *unknown*, never as *absent*. `gold402_check_endpoint` works on
+**any** endpoint whether or not it is listed.
+
+_Until 2026-09-02, search ran over the 25-entry summary only and reported that as
+the whole shelf — 4.9% coverage presented as 100%. Fixed by querying the search
+endpoint; the coverage line is now the shelf's own number._
 
 ## Tests
 

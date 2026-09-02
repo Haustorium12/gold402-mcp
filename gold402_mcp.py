@@ -33,6 +33,10 @@ from mcp.types import ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field
 
 DIRECTORY_URL = "https://24klabs.ai/directory.json"
+# Free, ungated, full-shelf search. directory.json became a 25-entry SUMMARY VIEW
+# on the site side (its own `notice` field says so and points here); searching
+# that summary and calling it the shelf was reporting 4.9% coverage as 100%.
+SEARCH_URL = "https://24klabs.ai/api/directory/search"
 SITE = "https://24klabs.ai"
 USER_AGENT = "gold402-mcp/0.1 (+https://24klabs.ai)"
 CACHE_TTL_SECONDS = 900  # 15 minutes
@@ -101,15 +105,61 @@ async def _load_directory() -> dict[str, Any]:
         return payload
 
 
+async def _search_directory(query: str | None, section: str | None) -> dict[str, Any]:
+    """Query the site's full-shelf search endpoint. Returns its payload, which
+    carries `total_curated`, `matched`, `returned`, `truncated` -- the coverage
+    numbers come from the shelf itself, not from what this process holds.
+
+    If the endpoint is unreachable, falls back to the summary directory.json
+    and MARKS the result as partial. It never fails over quietly."""
+    params: dict[str, str] = {"q": (query or "").strip()}
+    if section:
+        params["section"] = section.strip().lower()
+    try:
+        async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
+            resp = await client.get(SEARCH_URL, params=params, headers={"User-Agent": USER_AGENT})
+            resp.raise_for_status()
+            data = resp.json()
+        data["_via"] = SEARCH_URL
+        return data
+    except Exception as exc:
+        summary = await _load_directory()
+        entries = summary.get("entries", [])
+        q = (query or "").lower()
+        terms = [t for t in q.split() if t]
+        if section:
+            want = section.strip().lower()
+            entries = [e for e in entries
+                       if e.get("section", "").lower() == want
+                       or e.get("section_label", "").lower() == want]
+        if terms:
+            entries = [e for e in entries if all(
+                t in f"{e.get('name','')} {e.get('description','')} {e.get('url','')}".lower()
+                for t in terms)]
+        return {
+            "_via": DIRECTORY_URL,
+            "_fallback_reason": str(exc),
+            "total_curated": summary.get("count"),
+            "matched": len(entries),
+            "returned": len(entries),
+            "truncated": True,   # the summary is 25 rows; anything not in it is unseen
+            "notice": (f"FULL-SHELF SEARCH UNREACHABLE ({exc}). Searched only the "
+                       f"{len(summary.get('entries', []))}-entry summary of "
+                       f"{summary.get('count')} curated. Treat a miss as unknown, not absent."),
+            "entries": entries,
+        }
+
+
 def _stamp(payload: dict[str, Any]) -> dict[str, str]:
     """Provenance that rides on every response."""
     fetched = _cache["fetched_at"] or time.time()
+    searched = payload.get("searched")  # set when the full shelf was queried
     return {
-        "source": DIRECTORY_URL,
+        "source": str(payload.get("source", DIRECTORY_URL)),
         "directory_generated": str(payload.get("generated", "unknown")),
         "as_of": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(fetched)),
         "curated_total": str(payload.get("count", "unknown")),
-        "searchable_here": str(len(payload.get("entries", []))),
+        "searchable_here": str(searched if searched is not None else len(payload.get("entries", []))),
         "coverage": _coverage_note(payload),
     }
 
@@ -120,16 +170,21 @@ def _coverage_note(payload: dict[str, Any]) -> str:
     preview -- see https://24klabs.ai/llms.txt -- so the honest move is to
     say so on every answer rather than let the headline count imply reach
     this server does not have."""
-    held = len(payload.get("entries", []))
+    held = payload.get("searched") or len(payload.get("entries", []))
     total = payload.get("count")
-    if not payload.get("preview") or not total or held >= total:
+    # Was: `if not payload.get("preview") ...`. The site stopped sending
+    # preview=True when directory.json became a summary view, and this line
+    # then reported "Searching all 25 entries" against a 514-entry shelf --
+    # true of the file, false of the shelf. Partial is partial; no flag
+    # gets to say otherwise.
+    if not total or held >= total:
         return f"Searching all {held} entries."
     return (
-        f"Searching the {held} most recently listed of {total} curated entries. "
-        "24klabs.ai publishes a preview, not the full set, to anonymous callers. "
-        "Browse everything at https://24klabs.ai/directory , look up any single "
-        "resource at https://24klabs.ai/api/v1/verify?resource=<url> , or probe any "
-        "endpoint free (listed or not) with gold402_check_endpoint."
+        f"This view holds the {held} most recently listed of {total} curated entries. "
+        "gold402_search and gold402_get_entry query the full shelf directly "
+        f"({SEARCH_URL}); only this summary is partial. Browse everything at "
+        "https://24klabs.ai/directory , or probe any endpoint free (listed or not) "
+        "with gold402_check_endpoint."
     )
 
 
@@ -142,6 +197,8 @@ def _fmt_entry_md(e: dict[str, Any]) -> str:
         meta.append(f"shelf: {e['section_label']}")
     if e.get("first_listed"):
         meta.append(f"listed: {e['first_listed']}")
+    if e.get("last_checked"):
+        meta.append(f"last knocked: {e['last_checked']}")
     if e.get("listing"):
         meta.append(f"entry: {e['listing']}")
     if meta:
@@ -231,86 +288,64 @@ class SearchInput(BaseModel):
     annotations=READ_ONLY,
 )
 async def gold402_search(params: SearchInput) -> str:
-    payload = await _load_directory()
-    entries: list[dict[str, Any]] = payload.get("entries", [])
-
+    # Validate the shelf name against the summary's declared sections first,
+    # so a typo is still an error and a real-but-empty shelf is still not one.
+    summary = await _load_directory()
     if params.section:
         want = params.section.strip().lower()
-        entries = [
-            e
-            for e in entries
-            if e.get("section", "").lower() == want
-            or e.get("section_label", "").lower() == want
-        ]
-        if not entries:
-            declared = payload.get("sections") or []
-            valid = {d.get("section", "").lower() for d in declared} | {
-                d.get("label", "").lower() for d in declared
-            }
-            if want in valid:
-                # Real shelf, simply nothing from it in the preview this server holds.
-                # This is NOT an error -- saying "no such shelf" here was the bug.
-                label = next(
-                    (d.get("label") for d in declared if d.get("section", "").lower() == want),
-                    params.section,
-                )
-                n = next(
-                    (d.get("count") for d in declared if d.get("section", "").lower() == want),
-                    "?",
-                )
-                return _render(
-                    [],
-                    payload,
-                    params.response_format,
-                    total=0,
-                    offset=params.offset,
-                    limit=params.limit,
-                    header=f"gold-402 search (shelf: {label})",
-                    note=(
-                        f"'{label}' is a real shelf with {n} curated entries, but none of "
-                        "them are in the preview this server holds. This is a coverage "
-                        "limit, not an empty shelf. Browse it at "
-                        "https://24klabs.ai/directory"
-                    ),
-                )
-            names = sorted(
-                {d.get("section", "") for d in declared} or {e.get("section", "") for e in payload.get("entries", [])}
-            )
+        declared = summary.get("sections") or []
+        valid = {d.get("section", "").lower() for d in declared} | {
+            d.get("label", "").lower() for d in declared
+        }
+        if want not in valid:
+            names = sorted({d.get("section", "") for d in declared})
             raise ValueError(
                 f"No shelf named '{params.section}'. Valid shelves: "
                 f"{', '.join(s for s in names if s)}. "
                 "Call gold402_list_sections for counts."
             )
+        # the search endpoint wants the id, not the label
+        params.section = next(
+            (d.get("section") for d in declared
+             if d.get("section", "").lower() == want or d.get("label", "").lower() == want),
+            params.section,
+        )
 
-    if params.query:
-        q = params.query.lower()
-        terms = [t for t in q.split() if t]
-        entries = [
-            e
-            for e in entries
-            if all(
-                t in f"{e.get('name','')} {e.get('description','')} {e.get('url','')}".lower()
-                for t in terms
-            )
-        ]
-
-    total = len(entries)
+    data = await _search_directory(params.query, params.section)
+    entries: list[dict[str, Any]] = data.get("entries", [])
+    total = int(data.get("matched") or len(entries))
     page = entries[params.offset : params.offset + params.limit]
+
     header = "gold-402 search"
     if params.query:
         header += f" — '{params.query}'"
     if params.section:
         header += f" (shelf: {params.section})"
+
+    # Build the provenance payload from the SEARCH response, so the coverage
+    # line reports the shelf's own numbers rather than this process's cache.
+    prov = {
+        "source": data.get("_via", SEARCH_URL),
+        "generated": summary.get("generated", "unknown"),
+        "count": data.get("total_curated") or summary.get("count"),
+        "entries": entries,
+        # how many rows the query actually ran over -- the whole shelf unless
+        # the endpoint was down and we fell back to the summary
+        "searched": (len((await _load_directory()).get("entries", []))
+                     if data.get("_fallback_reason") else data.get("total_curated")),
+        "preview": False,
+    }
+    note = data.get("notice") if (data.get("truncated") or data.get("_fallback_reason")) else None
     return _render(
         page,
-        payload,
+        prov,
         params.response_format,
         total=total,
         offset=params.offset,
         limit=params.limit,
         header=header,
+        note=note,
     )
-
 
 class SectionsInput(BaseModel):
     """Input for listing shelves."""
@@ -406,14 +441,32 @@ class GetEntryInput(BaseModel):
     annotations=READ_ONLY,
 )
 async def gold402_get_entry(params: GetEntryInput) -> str:
-    payload = await _load_directory()
-    entries: list[dict[str, Any]] = payload.get("entries", [])
+    # Name lookup goes to the full shelf. Looking it up in the 25-row summary
+    # was answering "no entry named X" for entries that have been listed for
+    # months -- a false negative dressed as a verdict.
+    data = await _search_directory(params.name, None)
+    entries: list[dict[str, Any]] = data.get("entries", [])
+    payload = {
+        "source": data.get("_via", SEARCH_URL),
+        "generated": (await _load_directory()).get("generated", "unknown"),
+        "count": data.get("total_curated"),
+        "entries": entries,
+        "searched": (len((await _load_directory()).get("entries", []))
+                     if data.get("_fallback_reason") else data.get("total_curated")),
+        "preview": False,
+    }
     want = params.name.lower()
 
     exact = [e for e in entries if e.get("name", "").lower() == want]
     matches = exact or [e for e in entries if want in e.get("name", "").lower()]
 
     if not matches:
+        if data.get("_fallback_reason"):
+            raise ValueError(
+                f"Could not check the full shelf for '{params.name}' "
+                f"({data['_fallback_reason']}); only the summary was searched. "
+                "Absent-from-summary is not absent-from-shelf. Retry shortly."
+            )
         raise ValueError(
             f"No gold-402 entry named '{params.name}'. "
             "Try gold402_search with a free-text query — the directory is curated, so "
