@@ -54,10 +54,16 @@ mcp = MCPServer(
     website_url=SITE,
     instructions=(
         "gold-402 is a hand-checked directory of x402 services, MCP servers, SDKs, "
-        "facilitators and tooling, curated by 24K Labs. Every listed entry was probed "
-        "by a maintainer and answered an x402 request correctly at the time of review. "
-        "Listing is a liveness-and-protocol check, NOT an audit of the provider, a "
-        "guarantee of uptime, or a promise that any given call will succeed.\n\n"
+        "facilitators and tooling, curated by 24K Labs. THE SHELF IS ADMITTED UNDER "
+        "TWO RULES and it matters when you read an entry: a SERVICE is listed only if "
+        "a maintainer probed its endpoint and it answered an x402 request correctly at "
+        "the time of review; a LIBRARY, FRAMEWORK, GUIDE or COMMUNITY resource has no "
+        "payable endpoint, is not asked for a 402, and is listed on public reachability "
+        "alone. Do not read a listing on those shelves as evidence that it speaks the "
+        "protocol. Listing is a liveness-and-protocol check, NOT an audit of the "
+        "provider, a guarantee of uptime, or a promise that any given call will "
+        "succeed. Which entries carry a dated receipt is published, unproven ones "
+        "included, at https://24klabs.ai/.well-known/touchstone.\n\n"
         "Use gold402_search to find services, gold402_list_sections to see the shelves, "
         "and gold402_check_endpoint to live-probe ANY x402 endpoint (listed or not) "
         "before spending money against it."
@@ -280,8 +286,10 @@ class SearchInput(BaseModel):
     name="gold402_search",
     description=(
         "Search the gold-402 curated directory of x402 services, MCP servers, SDKs, "
-        "facilitators and tools. Every entry was hand-probed by a maintainer and "
-        "answered an x402 request correctly at the time of review. Filter by free text "
+        "facilitators and tools. Every entry was hand-checked by a maintainer: services "
+        "had to answer an x402 request at review, while libraries, guides and community "
+        "resources are listed on public reachability and were never asked for a 402. "
+        "Filter by free text "
         "and/or shelf; supports pagination. Returns name, URL, description, shelf and "
         "the date first listed, with a provenance stamp."
     ),

@@ -41,9 +41,15 @@ agent about to pay a stranger can ask first.
 
 ## What the answers claim, and what they don't
 
-Listing means a maintainer probed it and it answered an x402 request correctly at
-the time of review, and we re-probe periodically. **It is not** an audit of the
-provider, a guarantee of uptime, or a promise that any call will succeed. A valid
+The shelf is admitted under two rules and the difference is load-bearing. A
+**service** is listed only if a maintainer probed its endpoint and it answered an
+x402 request correctly at the time of review. A **library, framework, guide or
+community resource** has no payable endpoint, is never asked for a 402, and is
+listed on public reachability alone — do not read one of those as evidence that
+it speaks the protocol. Either way we re-probe periodically. **It is not** an
+audit of the provider, a guarantee of uptime, or a promise that any call will
+succeed. Which entries carry a dated receipt — and which are unproven — is
+published at <https://24klabs.ai/.well-known/touchstone>. A valid
 402 proves the door works — not that the service delivers. Every response carries
 an `as_of` stamp and the upstream it came from.
 
